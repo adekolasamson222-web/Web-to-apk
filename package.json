@@ -1,0 +1,18 @@
+{
+  "name": "orbit-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A personal AI chat assistant",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "orbit": "node server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@microsoft/copilot-sdk": "^2.0.12"
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  }
+}
