@@ -10,7 +10,8 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@microsoft/copilot-sdk": "^2.0.12"
+    "@microsoft/copilot-sdk": "^2.0.12",
+    "sharp": "^0.35.6"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"

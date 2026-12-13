@@ -23,6 +23,7 @@ const lineNumbers = document.querySelector("#line-numbers");
 const terminalOutput = document.querySelector("#terminal-output");
 const modelSetting = document.querySelector("#model-setting");
 
+let recoveredPendingResponses = false;
 let conversations = loadConversations();
 let memoryNotes = loadMemories();
 let activeConversationId = null;
@@ -33,10 +34,18 @@ let isListening = false;
 let toastTimer = null;
 let activePermissionRequestId = null;
 let activeInteractionRequestId = null;
+let activeRequestConversationId = null;
+let activeAssistantMessage = null;
 let currentEditorPath = null;
 let editorDirty = false;
+let previewVisible = false;
+let workspaceRefreshPromise = null;
+let workspaceRefreshConversationId = null;
+const openWorkspaceDirectories = new Set();
 let selectedModel = sessionStorage.getItem("orbit.model") || "";
 let modelsLoaded = false;
+
+if (recoveredPendingResponses) saveConversations();
 
 function showLogin() {
   if (document.querySelector("#settings-dialog").open) {
@@ -57,11 +66,30 @@ async function requestJson(url, options = {}) {
   return body;
 }
 
+function workspaceUrl(pathname, conversationId = activeConversationId) {
+  if (!conversationId) throw new Error("Start a new chat to open its project workspace.");
+  const url = new URL(pathname, window.location.origin);
+  url.searchParams.set("conversationId", conversationId);
+  return `${url.pathname}${url.search}`;
+}
+
+function workspacePreviewUrl(relativePath, conversationId = activeConversationId) {
+  if (!conversationId) throw new Error("Start a new chat to open its project workspace.");
+  const encodedId = encodeURIComponent(conversationId);
+  const encodedPath = relativePath.split("/").map(encodeURIComponent).join("/");
+  return `/api/workspace/preview/${encodedId}/${encodedPath}`;
+}
+
 async function checkAuthentication() {
   try {
     const status = await requestJson("/api/auth/status");
     if (!status.authenticated) showLogin();
-    else await loadModels();
+    else {
+      if (status.publicMode) {
+        document.querySelector("#login-dialog")?.remove();
+      }
+      await loadModels();
+    }
   } catch (error) {
     showToast(error.message);
   }
@@ -85,10 +113,12 @@ async function loadModels() {
   modelsLoaded = true;
 }
 
-async function loadDirectory(relativePath = "", container = fileExplorer, depth = 0) {
-  const { items } = await requestJson(`/api/workspace/tree?path=${encodeURIComponent(relativePath)}`);
+async function loadDirectory(relativePath = "", container = fileExplorer, depth = 0, conversationId = activeConversationId) {
+  const { items } = await requestJson(workspaceUrl(`/api/workspace/tree?path=${encodeURIComponent(relativePath)}`, conversationId));
+  if (conversationId !== activeConversationId) return;
   const rows = document.createDocumentFragment();
   for (const item of items) {
+    let expandedNested = null;
     const row = document.createElement("button");
     row.type = "button";
     row.className = `file-entry ${item.type}`;
@@ -99,22 +129,33 @@ async function loadDirectory(relativePath = "", container = fileExplorer, depth 
     label.textContent = item.name;
     row.append(label);
     if (item.type === "directory") {
-      let nested = null;
+      const expanded = openWorkspaceDirectories.has(item.path);
+      if (expanded) {
+        row.firstElementChild.textContent = "▾";
+        expandedNested = document.createElement("div");
+        expandedNested.className = "file-children";
+        await loadDirectory(item.path, expandedNested, depth + 1, conversationId);
+      }
       row.addEventListener("click", async () => {
-        if (nested) {
-          nested.remove();
-          nested = null;
+        if (conversationId !== activeConversationId) return;
+        const nextNested = row.nextElementSibling?.classList.contains("file-children")
+          ? row.nextElementSibling
+          : null;
+        if (nextNested) {
+          openWorkspaceDirectories.delete(item.path);
+          nextNested.remove();
           row.firstElementChild.textContent = "▸";
           return;
         }
         try {
           row.firstElementChild.textContent = "▾";
-          nested = document.createElement("div");
+          openWorkspaceDirectories.add(item.path);
+          const nested = document.createElement("div");
           nested.className = "file-children";
-          await loadDirectory(item.path, nested, depth + 1);
+          await loadDirectory(item.path, nested, depth + 1, conversationId);
           row.after(nested);
         } catch (error) {
-          nested = null;
+          openWorkspaceDirectories.delete(item.path);
           row.firstElementChild.textContent = "▸";
           showToast(error.message);
         }
@@ -123,19 +164,50 @@ async function loadDirectory(relativePath = "", container = fileExplorer, depth 
       row.addEventListener("click", () => openWorkspaceFile(item.path));
     }
     rows.append(row);
+    if (expandedNested) rows.append(expandedNested);
   }
   container.append(rows);
   if (depth === 0 && items.length === 0) {
     const empty = document.createElement("p");
     empty.className = "file-empty";
-    empty.textContent = "No visible project files.";
+    empty.textContent = "This project starts empty. Orbit’s files will appear here as it builds.";
     container.append(empty);
   }
 }
 
 async function refreshWorkspace() {
+  const conversationId = activeConversationId || "default";
+  if (workspaceRefreshPromise && workspaceRefreshConversationId === conversationId) return workspaceRefreshPromise;
+  const refreshPromise = refreshWorkspaceContents(conversationId);
+  workspaceRefreshPromise = refreshPromise;
+  workspaceRefreshConversationId = conversationId;
+  try {
+    await refreshPromise;
+  } finally {
+    if (workspaceRefreshPromise === refreshPromise) {
+      workspaceRefreshPromise = null;
+      workspaceRefreshConversationId = null;
+    }
+  }
+}
+
+async function refreshWorkspaceContents(conversationId) {
   fileExplorer.replaceChildren();
-  await loadDirectory();
+  await loadDirectory("", fileExplorer, 0, conversationId);
+  if (conversationId === activeConversationId && currentEditorPath && !editorDirty) {
+    try {
+      const file = await requestJson(workspaceUrl(`/api/workspace/file?path=${encodeURIComponent(currentEditorPath)}`, conversationId));
+      if (conversationId !== activeConversationId) return;
+      if (editorContent.value !== file.content) {
+        editorContent.value = file.content;
+        editorContent.defaultValue = file.content;
+        updateEditorState();
+        if (previewVisible) document.querySelector("#project-preview").src = document.querySelector("#project-preview").src;
+      }
+    } catch (error) {
+      if (!/not found|not available|excluded/i.test(error.message)) showToast(error.message);
+    }
+  }
 }
 
 function updateEditorState() {
@@ -150,13 +222,19 @@ function updateEditorState() {
 async function openWorkspaceFile(filePath) {
   if (editorDirty && !window.confirm(`Discard unsaved changes to ${currentEditorPath}?`)) return;
   try {
-    const file = await requestJson(`/api/workspace/file?path=${encodeURIComponent(filePath)}`);
+    const file = await requestJson(workspaceUrl(`/api/workspace/file?path=${encodeURIComponent(filePath)}`));
     currentEditorPath = file.path;
     editorContent.value = file.content;
     editorContent.defaultValue = file.content;
     editorContent.hidden = false;
+    document.querySelector("#project-preview").hidden = true;
+    editorContent.parentElement.hidden = false;
+    previewVisible = false;
     document.querySelector("#editor-empty").hidden = true;
     document.querySelector("#editor-file-name").textContent = file.path;
+    const previewButton = document.querySelector("#preview-file");
+    previewButton.disabled = !file.path.toLowerCase().endsWith(".html");
+    previewButton.textContent = "Preview";
     editorDirty = false;
     updateEditorState();
   } catch (error) {
@@ -184,12 +262,22 @@ function loadConversations() {
   try {
     const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
     if (!Array.isArray(stored)) return [];
-    return stored.filter((conversation) =>
+    const loaded = stored.filter((conversation) =>
       conversation &&
       typeof conversation.id === "string" &&
       typeof conversation.title === "string" &&
       Array.isArray(conversation.messages)
     );
+    for (const conversation of loaded) {
+      for (const message of conversation.messages) {
+        if (!message || typeof message !== "object" || message.role !== "assistant" || message.pending !== true) continue;
+        message.pending = false;
+        message.error = true;
+        message.errorMessage = "This response was interrupted before it finished. Any files already created remain in this conversation's workspace. Check the workspace, then resend your request to continue.";
+        recoveredPendingResponses = true;
+      }
+    }
+    return loaded;
   } catch {
     return [];
   }
@@ -237,7 +325,49 @@ function currentConversation() {
   return conversations.find((conversation) => conversation.id === activeConversationId) || null;
 }
 
+function resetWorkspaceView() {
+  const projectName = currentConversation()?.title || "New project";
+  currentEditorPath = null;
+  editorDirty = false;
+  previewVisible = false;
+  openWorkspaceDirectories.clear();
+  fileExplorer.replaceChildren();
+  editorContent.value = "";
+  editorContent.defaultValue = "";
+  updateEditorState();
+  document.querySelector("#editor-file-name").textContent = "Open a file to start";
+  document.querySelector("#code-editor").hidden = true;
+  const projectPreview = document.querySelector("#project-preview");
+  projectPreview.src = "about:blank";
+  projectPreview.hidden = true;
+  document.querySelector("#editor-empty").hidden = false;
+  const previewButton = document.querySelector("#preview-file");
+  previewButton.disabled = true;
+  previewButton.textContent = "Preview";
+  document.querySelector("#workspace-name").textContent = projectName;
+  document.querySelector("#terminal-cwd").textContent = projectName;
+  document.querySelector(".workspace-download").href = workspaceUrl("/api/workspace/archive.zip");
+  terminalOutput.replaceChildren();
+  const terminalWelcome = document.createElement("p");
+  terminalWelcome.className = "terminal-welcome";
+  terminalWelcome.textContent = `Orbit workspace terminal · Commands run in ${projectName}.`;
+  terminalOutput.append(terminalWelcome);
+}
+
+function selectConversation(conversationId) {
+  if (editorDirty && !window.confirm(`Discard unsaved changes to ${currentEditorPath}?`)) return;
+  requestController?.abort();
+  activeConversationId = conversationId;
+  resetWorkspaceView();
+  render();
+  closeSidebar();
+  if (!workbench.hidden) {
+    refreshWorkspace().catch((error) => showToast(error.message));
+  }
+}
+
 function createConversation() {
+  if (editorDirty && !window.confirm(`Discard unsaved changes to ${currentEditorPath}?`)) return;
   requestController?.abort();
   const conversation = {
     id: makeId(),
@@ -247,10 +377,14 @@ function createConversation() {
   };
   conversations.unshift(conversation);
   activeConversationId = conversation.id;
+  resetWorkspaceView();
   saveConversations();
   render();
   closeSidebar();
   input.focus();
+  if (!workbench.hidden) {
+    refreshWorkspace().catch((error) => showToast(error.message));
+  }
 }
 
 function renderHistory() {
@@ -280,10 +414,7 @@ function renderHistory() {
     title.textContent = conversation.title;
     button.append(icon, title);
     button.addEventListener("click", () => {
-      requestController?.abort();
-      activeConversationId = conversation.id;
-      render();
-      closeSidebar();
+      selectConversation(conversation.id);
     });
     chatList.append(button);
   }
@@ -302,12 +433,29 @@ function messageImage(message) {
     : null;
 }
 
+function canEmbedImageUrl(url) {
+  const hostname = url.hostname.toLowerCase();
+  return url.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    !hostname.includes(":") &&
+    !/^(?:\d{1,3}\.){3}\d{1,3}$/.test(hostname) &&
+    hostname !== "localhost" &&
+    !hostname.endsWith(".localhost") &&
+    !hostname.endsWith(".local");
+}
+
 function appendLinkedText(element, text) {
-  const urlPattern = /https?:\/\/[^\s<>]+/g;
+  const urlPattern = /!\[([^\]]*)\]\((https:\/\/[^\s)]+)\)|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>]+)/g;
   let cursor = 0;
   for (const match of text.matchAll(urlPattern)) {
-    const rawUrl = match[0];
-    const linkText = rawUrl.replace(/[.,!?;:]+$/, "");
+    const markdownImage = match[1] !== undefined;
+    const markdownLink = match[3] !== undefined;
+    const linkText = markdownImage
+      ? match[2]
+      : markdownLink
+        ? match[4]
+        : match[5].replace(/[.,!?;:]+$/, "");
     let url;
     try {
       url = new URL(linkText);
@@ -317,20 +465,50 @@ function appendLinkedText(element, text) {
     if (!["http:", "https:"].includes(url.protocol)) continue;
 
     element.append(document.createTextNode(text.slice(cursor, match.index)));
+    const imagePath = /\.(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(url.pathname);
+    const imageHost = [
+      "images.unsplash.com",
+      "images.pexels.com",
+      "i.imgur.com",
+      "pbs.twimg.com",
+      "upload.wikimedia.org",
+      "cdn.pixabay.com",
+      "lh3.googleusercontent.com"
+    ].includes(url.hostname.toLowerCase());
+    if (canEmbedImageUrl(url) && (markdownImage || imagePath || imageHost)) {
+      const link = document.createElement("a");
+      link.className = "message-image-link";
+      link.href = url.href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.referrerPolicy = "no-referrer";
+      const image = document.createElement("img");
+      image.className = "message-inline-image";
+      image.src = url.href;
+      image.alt = markdownImage && match[1] ? match[1] : "Image shared by Orbit";
+      image.loading = "lazy";
+      image.decoding = "async";
+      image.referrerPolicy = "no-referrer";
+      link.append(image);
+      element.append(link);
+      cursor = match.index + match[0].length;
+      continue;
+    }
+
     const link = document.createElement("a");
     link.href = url.href;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    link.textContent = linkText;
+    link.textContent = markdownLink ? match[3] : linkText;
     element.append(link);
-    cursor = match.index + linkText.length;
+    cursor = match.index + (markdownLink ? match[0].length : linkText.length);
   }
   element.append(document.createTextNode(text.slice(cursor)));
 }
 
 function renderMessage(message) {
   const article = document.createElement("article");
-  article.className = `message ${message.role}${message.error ? " error" : ""}`;
+  article.className = `message ${message.role}${message.error && !message.errorMessage ? " error" : ""}`;
 
   if (message.role === "assistant") {
     const avatar = document.createElement("div");
@@ -365,6 +543,13 @@ function renderMessage(message) {
     content.append(dots);
   }
   body.append(content);
+  if (message.errorMessage) {
+    const errorNote = document.createElement("p");
+    errorNote.className = "message-error-note";
+    errorNote.setAttribute("role", "alert");
+    errorNote.textContent = message.errorMessage;
+    body.append(errorNote);
+  }
 
   if (message.role === "assistant" && !message.pending && messageText(message) && "speechSynthesis" in window) {
     const tools = document.createElement("div");
@@ -451,7 +636,8 @@ function parseEventData(frame) {
     .filter((line) => line.startsWith("data:"))
     .map((line) => line.slice(5).trim())
     .join("\n");
-  if (!data || data === "[DONE]") return null;
+  if (!data) return null;
+  if (data === "[DONE]") return { done: true };
   try {
     return JSON.parse(data);
   } catch {
@@ -463,6 +649,7 @@ function describePermission(permission) {
   if (permission.command) return `Shell command:\n${permission.command}`;
   if (permission.fileName) return `${permission.kind === "write" ? "File write" : "File access"}:\n${permission.fileName}`;
   if (permission.toolName) return `Tool:\n${permission.toolName}`;
+  if (permission.kind === "read") return "Read-only project access requested.";
   return `${permission.kind || "Action"} requested`;
 }
 
@@ -474,13 +661,29 @@ function showPermission(permission) {
       ? "Orbit wants to run a command"
       : permission.kind === "write"
         ? "Orbit wants to change a file"
+        : permission.kind === "read"
+          ? "Orbit wants to read project files"
         : "Orbit wants to use a tool";
   if (!permissionDialog.open) permissionDialog.showModal();
+}
+
+function failActiveResponse(message) {
+  if (activeAssistantMessage) {
+    activeAssistantMessage.pending = false;
+    activeAssistantMessage.error = true;
+    activeAssistantMessage.errorMessage = message;
+    const conversation = conversations.find((item) => item.id === activeRequestConversationId);
+    if (conversation) conversation.updatedAt = Date.now();
+    saveConversations();
+  }
+  requestController?.abort();
+  render();
 }
 
 async function respondToPermission(decision) {
   if (!activePermissionRequestId) return;
   const requestId = activePermissionRequestId;
+  let resolved = false;
   try {
     const response = await fetch("/api/permissions/respond", {
       method: "POST",
@@ -488,12 +691,21 @@ async function respondToPermission(decision) {
       body: JSON.stringify({ requestId, decision })
     });
     const body = await response.json().catch(() => ({}));
+    if (response.status === 409 || body.applied === false) {
+      failActiveResponse(body.error || "That permission request expired. Resend the request and approve it while the prompt is active.");
+      resolved = true;
+      return;
+    }
     if (!response.ok) throw new Error(body.error || "The permission response failed.");
+    if (body.applied !== true) throw new Error("The permission decision was not confirmed.");
+    resolved = true;
   } catch (error) {
     showToast(error.message);
   } finally {
-    activePermissionRequestId = null;
-    if (permissionDialog.open) permissionDialog.close();
+    if (resolved) {
+      activePermissionRequestId = null;
+      if (permissionDialog.open) permissionDialog.close();
+    }
   }
 }
 
@@ -595,18 +807,59 @@ function showShellAuthentication(interaction) {
   setTimeout(() => document.querySelector("#shell-value").focus(), 0);
 }
 
+function updateToolProgress(toolEvent, conversationId) {
+  if (activeConversationId !== conversationId) return;
+  const article = [...messageList.querySelectorAll(".message.assistant")].at(-1);
+  const body = article?.querySelector(".message-body");
+  if (!body) return;
+  let activityList = body.querySelector(".tool-activity-list");
+  if (!activityList) {
+    activityList = document.createElement("div");
+    activityList.className = "tool-activity-list";
+    activityList.setAttribute("role", "status");
+    const heading = document.createElement("strong");
+    heading.className = "tool-activity-heading";
+    heading.textContent = "Orbit activity";
+    activityList.append(heading);
+    body.append(activityList);
+  }
+  const toolName = toolEvent.toolName || "workspace tool";
+  const toolId = toolEvent.toolCallId || `${toolName}:${Date.now()}`;
+  let status = [...activityList.children].find((item) => item.dataset.toolId === toolId);
+  if (!status) {
+    status = document.createElement("div");
+    status.dataset.toolId = toolId;
+    activityList.append(status);
+  }
+  status.className = `tool-progress ${toolEvent.status || "started"}`;
+  const progressMessage = typeof toolEvent.message === "string" ? toolEvent.message.trim().slice(0, 180) : "";
+  const activity = progressMessage || toolName.replace(/^builtin:/, "").replace(/^custom:/, "").replace(/_/g, " ");
+  const statusText = toolEvent.status === "completed"
+    ? `Done: ${activity}.`
+    : toolEvent.status === "failed"
+      ? `Could not finish: ${activity}.`
+      : `Working: ${activity}…`;
+  status.textContent = statusText;
+}
+
 async function streamResponse(messages, assistantMessage, conversationId) {
-  const response = await fetch("/api/chat", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      messages,
-      memory: memoryNotes,
-      conversationId: activeConversationId,
-      ...(selectedModel ? { model: selectedModel } : {})
-    }),
-    signal: requestController.signal
-  });
+  let response;
+  try {
+    response = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages,
+        memory: memoryNotes,
+        conversationId: activeConversationId,
+        ...(selectedModel ? { model: selectedModel } : {})
+      }),
+      signal: requestController.signal
+    });
+  } catch (error) {
+    if (error.name === "AbortError") throw error;
+    throw new Error("Orbit lost the connection before the reply started. Your message is saved; check the server and try again.");
+  }
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
@@ -618,8 +871,10 @@ async function streamResponse(messages, assistantMessage, conversationId) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let receivedDone = false;
 
-  while (true) {
+  try {
+   while (true) {
     const { done, value } = await reader.read();
     buffer += decoder.decode(value, { stream: !done });
     let boundary = buffer.indexOf("\n\n");
@@ -627,27 +882,57 @@ async function streamResponse(messages, assistantMessage, conversationId) {
       const frame = buffer.slice(0, boundary);
       buffer = buffer.slice(boundary + 2);
       const event = parseEventData(frame);
-      if (event?.error?.message) throw new Error(event.error.message);
+      if (event?.done) {
+        receivedDone = true;
+        break;
+      }
+      if (event?.error?.message) {
+        const streamError = new Error(event.error.message);
+        streamError.name = "OrbitResponseError";
+        throw streamError;
+      }
       if (event?.orbit?.type === "permission") showPermission(event.orbit);
       if (event?.orbit?.type === "elicitation") showElicitation(event.orbit);
       if (event?.orbit?.type === "shell") showShellAuthentication(event.orbit);
+      if (event?.orbit?.type === "heartbeat") {
+        const elapsedSeconds = Number.isFinite(event.orbit.elapsedSeconds) ? Math.max(0, event.orbit.elapsedSeconds) : 0;
+        updateToolProgress({
+          type: "tool",
+          status: "started",
+          toolName: "Copilot",
+          toolCallId: "copilot-session",
+          message: `Still working on your request (${elapsedSeconds}s)`
+        }, conversationId);
+      }
       if (event?.orbit?.type === "tool") {
-        const status = document.createElement("div");
-        status.className = "tool-status";
-        status.textContent = `Using ${event.orbit.toolName}`;
-        messageList.append(status);
+        updateToolProgress(event.orbit, conversationId);
+        if (event.orbit.status === "completed" && !workbench.hidden) {
+          refreshWorkspace().catch((error) => showToast(error.message));
+        }
       }
       const text = event?.choices?.[0]?.delta?.content;
       if (typeof text === "string") {
         assistantMessage.content += text;
-        const currentContent = messageList.lastElementChild?.querySelector(".message-content");
+        const currentContent = [...messageList.querySelectorAll(".message.assistant")].at(-1)?.querySelector(".message-content");
         if (activeConversationId === conversationId && currentContent) {
           currentContent.textContent = assistantMessage.content;
         }
       }
       boundary = buffer.indexOf("\n\n");
     }
+    if (receivedDone) break;
     if (done) break;
+   }
+   if (!receivedDone && !requestController.signal.aborted) {
+     throw new Error("The response stream closed before Orbit finished.");
+   }
+  } catch (error) {
+    if (error.name === "AbortError" || error.name === "OrbitResponseError") throw error;
+    throw new Error(
+      assistantMessage.content
+        ? "The connection dropped before Orbit finished. Your partial reply is preserved; check the workspace before retrying."
+        : "Orbit lost the connection while starting the reply. Check your connection and try again."
+    );
   }
 }
 
@@ -675,6 +960,9 @@ async function sendMessage(text, image = pendingImage) {
   const conversation = currentConversation();
   if (conversation.messages.length === 0) {
     conversation.title = titleText.length > 38 ? `${titleText.slice(0, 38).trim()}…` : titleText;
+    document.querySelector("#workspace-name").textContent = conversation.title;
+    document.querySelector("#terminal-cwd").textContent = conversation.title;
+    document.querySelector(".workspace-download").href = workspaceUrl("/api/workspace/archive.zip");
   }
   const context = conversation.messages
     .filter((message) => !message.error)
@@ -687,6 +975,13 @@ async function sendMessage(text, image = pendingImage) {
   conversation.messages.push(assistantMessage);
   conversation.updatedAt = Date.now();
   requestController = new AbortController();
+  activeRequestConversationId = conversation.id;
+  activeAssistantMessage = assistantMessage;
+  const workspaceRefreshTimer = setInterval(() => {
+    if (!workbench.hidden) {
+      refreshWorkspace().catch((error) => console.error(`Workspace refresh failed: ${error.message}`));
+    }
+  }, 3_000);
   input.value = "";
   input.style.height = "auto";
   pendingImage = null;
@@ -701,15 +996,25 @@ async function sendMessage(text, image = pendingImage) {
   } catch (error) {
     assistantMessage.pending = false;
     if (error.name === "AbortError") {
-      if (!assistantMessage.content) conversation.messages.pop();
+      if (!assistantMessage.content && !assistantMessage.errorMessage) conversation.messages.pop();
     } else {
       assistantMessage.error = true;
-      assistantMessage.content = error.message;
+      assistantMessage.errorMessage = error.message;
     }
   } finally {
+    clearInterval(workspaceRefreshTimer);
     requestController = null;
+    activeRequestConversationId = null;
+    activeAssistantMessage = null;
     conversation.updatedAt = Date.now();
     saveConversations();
+    if (!workbench.hidden) {
+      try {
+        await refreshWorkspace();
+      } catch (error) {
+        showToast(error.message);
+      }
+    }
     setStreaming(false);
     render();
     input.focus();
@@ -919,17 +1224,14 @@ document.querySelectorAll(".suggestion-card").forEach((button) => {
 });
 
 document.querySelector("#open-workspace").addEventListener("click", async () => {
+  if (!currentConversation()) createConversation();
   workbench.hidden = false;
   document.querySelector("#open-workspace").setAttribute("aria-expanded", "true");
-  document.querySelector("#terminal-cwd").textContent = "workspace";
-  if (!fileExplorer.childElementCount) {
-    try {
-      const { root } = await requestJson("/api/workspace/tree");
-      document.querySelector("#workspace-name").textContent = root.split(/[\\/]/).at(-1) || "Project files";
-      await refreshWorkspace();
-    } catch (error) {
-      showToast(error.message);
-    }
+  try {
+    resetWorkspaceView();
+    await refreshWorkspace();
+  } catch (error) {
+    showToast(error.message);
   }
 });
 document.querySelector("#close-workspace").addEventListener("click", () => {
@@ -951,7 +1253,7 @@ document.querySelector("#save-file").addEventListener("click", async () => {
   if (!currentEditorPath || !editorDirty) return;
   if (!window.confirm(`Save changes to ${currentEditorPath}?`)) return;
   try {
-    await requestJson("/api/workspace/file", {
+    await requestJson(workspaceUrl("/api/workspace/file"), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path: currentEditorPath, content: editorContent.value })
@@ -963,6 +1265,20 @@ document.querySelector("#save-file").addEventListener("click", async () => {
   } catch (error) {
     showToast(error.message);
   }
+});
+document.querySelector("#preview-file").addEventListener("click", () => {
+  if (!currentEditorPath || !currentEditorPath.toLowerCase().endsWith(".html")) return;
+  const frame = document.querySelector("#project-preview");
+  const codeEditor = document.querySelector("#code-editor");
+  const emptyEditor = document.querySelector("#editor-empty");
+  previewVisible = !previewVisible;
+  if (previewVisible) {
+    frame.src = workspacePreviewUrl(currentEditorPath);
+  }
+  frame.hidden = !previewVisible;
+  codeEditor.hidden = previewVisible;
+  emptyEditor.hidden = true;
+  document.querySelector("#preview-file").textContent = previewVisible ? "Code" : "Preview";
 });
 editorContent.addEventListener("scroll", () => {
   lineNumbers.scrollTop = editorContent.scrollTop;
@@ -978,10 +1294,10 @@ document.querySelector("#terminal-form").addEventListener("submit", async (event
   submitButton.disabled = true;
   commandInput.value = "";
   try {
-    const result = await requestJson("/api/terminal", {
+    const result = await requestJson(workspaceUrl("/api/terminal"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command })
+      body: JSON.stringify({ command, conversationId: activeConversationId })
     });
     appendTerminalOutput(result.command, result.output, result.exitCode, result.timedOut);
   } catch (error) {
@@ -1019,7 +1335,7 @@ themeSetting.addEventListener("change", () => {
   document.documentElement.dataset.theme = themeSetting.value;
   localStorage.setItem("orbit.theme", themeSetting.value);
 });
-document.querySelector("#logout").addEventListener("click", async () => {
+document.querySelector("#logout")?.addEventListener("click", async () => {
   try {
     await requestJson("/api/auth/logout", { method: "POST" });
     document.querySelector("#settings-dialog").close();

@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#070d1a">
+    <meta name="description" content="A fictional sports dashboard demo. No real betting or money.">
+    <title>Matchday — Sports Demo</title>
+    <link rel="stylesheet" href="/arena-demo.css">
+    <script src="/arena-demo.js" defer></script>
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <button class="icon-button menu-button" type="button" aria-label="Open menu">☰</button>
+        <a class="brand" href="/arena-demo.html" aria-label="Matchday home"><span class="brand-mark">M</span><span>matchday</span></a>
+        <nav class="main-nav" aria-label="Main navigation">
+          <a class="active" href="#home">Home</a>
+          <a href="#events">Live <span class="live-dot"></span></a>
+          <a href="#sports">Sports</a>
+          <a href="#events">Football</a>
+          <a href="#events">Basketball</a>
+        </nav>
+        <div class="account">
+          <span class="demo-balance"><span class="coin">✦</span> <span id="balance">500</span> demo credits</span>
+          <button class="topup-button" id="topup" type="button">＋ Add demo credits</button>
+          <button class="avatar" id="profile" type="button" aria-label="Demo profile">JD</button>
+        </div>
+      </header>
+
+      <main id="home">
+        <div class="demo-notice"><span>DEMO MODE</span> Fictional teams, odds, and credits. No real betting or cash value.</div>
+        <section class="hero" aria-label="Featured sports">
+          <div class="hero-copy">
+            <p class="eyebrow">YOUR MATCHDAY STARTS HERE</p>
+            <h1>FEEL THE<br>GAME.</h1>
+            <p>Explore the fixtures. Pick a side.<br>It’s all just for fun.</p>
+            <a class="hero-button" href="#events">Explore matches <span>→</span></a>
+          </div>
+          <div class="hero-art" aria-hidden="true">
+            <div class="stadium-glow"></div>
+            <div class="ball">⚽</div>
+            <div class="hero-orbit orbit-one"></div>
+            <div class="hero-orbit orbit-two"></div>
+            <span class="hero-spark spark-one">✦</span><span class="hero-spark spark-two">✧</span>
+          </div>
+          <div class="hero-count"><span></span><span></span><span></span></div>
+        </section>
+
+        <section class="bonus-card" aria-label="Daily bonus">
+          <div class="gift-icon">✳</div>
+          <div class="bonus-copy"><strong>Daily Demo Boost</strong><span>Tap the wheel for a little extra pretend credit.</span></div>
+          <button class="spin-button" id="spin" type="button">Spin wheel <span>↗</span></button>
+        </section>
+
+        <section class="sports-grid" id="sports" aria-label="Explore sports">
+          <a class="sport-tile casino" href="#events"><span class="tile-icon">♠</span><span>GAMES</span><small>Play for fun</small></a>
+          <a class="sport-tile football" href="#events"><span class="tile-icon">⚽</span><span>FOOTBALL</span><small>Fixtures &amp; scores</small></a>
+          <a class="sport-tile virtual" href="#events"><span class="tile-icon">🏁</span><span>VIRTUAL</span><small>Fantasy fixtures</small></a>
+        </section>
+
+        <section class="leagues-section">
+          <div class="section-title"><h2>Popular leagues</h2><a href="#events">See all <span>→</span></a></div>
+          <div class="league-list" aria-label="Popular leagues">
+            <button class="league" type="button" data-league="Basket Liga"><span class="league-logo basket">◉</span><span>Basket Liga</span></button>
+            <button class="league" type="button" data-league="Serie A"><span class="league-logo serie">A</span><span>Serie A</span></button>
+            <button class="league" type="button" data-league="Superliga"><span class="league-logo super">➤</span><span>Superliga</span></button>
+            <button class="league" type="button" data-league="BBL"><span class="league-logo bbl">🏀</span><span>BBL</span></button>
+            <button class="league" type="button" data-league="Premier League"><span class="league-logo premier">♛</span><span>Premier</span></button>
+          </div>
+        </section>
+
+        <section class="events-panel" id="events">
+          <div class="events-heading">
+            <div class="events-title"><span class="star">☆</span><h2>Top events</h2><span class="tag">UPCOMING MATCHES</span></div>
+            <span class="event-count">03</span>
+          </div>
+          <div class="event-summary">Upcoming fixtures · Demo odds are for display only</div>
+          <article class="match-card">
+            <div class="match-meta"><span class="best-odds">✦ Demo odds</span><span>Today · 17:30</span></div>
+            <div class="match-main">
+              <div class="teams">
+                <div><span class="team-crest venice">V</span><strong>Venice FC</strong></div>
+                <div><span class="team-crest sassuolo">S</span><strong>Sassuolo</strong></div>
+              </div>
+              <div class="match-time"><strong>17:30</strong><span>12 Dec</span></div>
+            </div>
+            <div class="odds-row" role="group" aria-label="Choose a fictional match outcome">
+              <button class="odds-button" type="button" data-outcome="Venice FC win" data-odds="2.62"><span>1</span><strong>2.62</strong></button>
+              <button class="odds-button" type="button" data-outcome="Draw" data-odds="3.54"><span>X</span><strong>3.54</strong></button>
+              <button class="odds-button" type="button" data-outcome="Sassuolo win" data-odds="2.71"><span>2</span><strong>2.71</strong></button>
+            </div>
+          </article>
+          <article class="match-card secondary-match">
+            <div class="match-meta"><span class="best-odds">✦ Demo odds</span><span>Today · 20:00</span></div>
+            <div class="match-main">
+              <div class="teams">
+                <div><span class="team-crest north">N</span><strong>Northbridge</strong></div>
+                <div><span class="team-crest harbor">H</span><strong>Harbor Town</strong></div>
+              </div>
+              <div class="match-time"><strong>20:00</strong><span>12 Dec</span></div>
+            </div>
+            <div class="odds-row" role="group" aria-label="Choose a fictional match outcome">
+              <button class="odds-button" type="button" data-outcome="Northbridge win" data-odds="1.95"><span>1</span><strong>1.95</strong></button>
+              <button class="odds-button" type="button" data-outcome="Draw" data-odds="3.20"><span>X</span><strong>3.20</strong></button>
+              <button class="odds-button" type="button" data-outcome="Harbor Town win" data-odds="3.80"><span>2</span><strong>3.80</strong></button>
+            </div>
+          </article>
+          <div class="events-footer"><a href="#events">View all demo events <span>›</span></a></div>
+        </section>
+      </main>
+
+      <aside class="slip" id="slip" aria-live="polite">
+        <div class="slip-heading"><div><span class="slip-icon">＋</span><strong>Demo picks</strong><span class="pick-count" id="pick-count">0</span></div><button id="clear-picks" type="button">Clear</button></div>
+        <p id="slip-empty">Choose an outcome above to add a pretend pick.</p>
+        <div id="slip-picks"></div>
+        <div class="slip-total" id="slip-total" hidden><span>Potential demo return</span><strong id="potential-return">0 credits</strong></div>
+        <button class="demo-submit" id="demo-submit" type="button" disabled>Add pretend pick</button>
+        <small>Demo only · Nothing is wagered or paid out.</small>
+      </aside>
+      <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+      <footer class="footer"><span>© Matchday Demo</span><span>For entertainment and UI demonstration only · No real-money gambling</span></footer>
+    </div>
+  </body>
+</html>

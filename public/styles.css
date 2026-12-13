@@ -141,9 +141,17 @@ h1 { margin: 0; font: 600 clamp(28px, 4vw, 37px)/1.2 "Manrope", sans-serif; lett
 .message-content { max-width: 100%; color: #454741; font-size: 14px; line-height: 1.75; overflow-wrap: anywhere; white-space: pre-wrap; }
 .message-content a { color: var(--green); text-decoration-color: #b7cfbb; text-underline-offset: 3px; }
 .message-content a:hover { color: var(--green-dark); text-decoration-color: currentColor; }
+.message-content .message-image-link { display: block; width: fit-content; max-width: 100%; margin: 10px 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; }
+.message-content .message-inline-image { display: block; width: auto; max-width: min(100%, 560px); max-height: 440px; object-fit: contain; }
+.tool-activity-list { display: grid; gap: 6px; margin-top: 12px; padding: 10px 12px; border-left: 2px solid var(--green); border-radius: 0 10px 10px 0; background: var(--mint); }
+.tool-activity-heading { color: var(--ink); font-size: 11px; }
+.tool-progress { color: var(--muted); font-size: 12px; line-height: 1.55; }
+.tool-progress.completed { color: var(--green-dark); }
+.tool-progress.failed { color: #a45b50; }
 .message.user .message-content { max-width: min(84%, 540px); padding: 11px 15px; border-radius: 15px 15px 4px 15px; background: #e9ede7; color: #30332d; }
 .message.assistant .message-content { padding-top: 1px; }
 .message.error .message-content { color: #9c4c42; }
+.message-error-note { margin: 8px 0 0; color: #a45b50; font-size: 11px; line-height: 1.5; }
 .typing-dots { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; }
 .typing-dots span { width: 5px; height: 5px; border-radius: 50%; background: #8eaa91; animation: pulse 1s infinite ease-in-out; }
 .typing-dots span:nth-child(2) { animation-delay: .15s; }
@@ -277,6 +285,8 @@ h1 { margin: 0; font: 600 clamp(28px, 4vw, 37px)/1.2 "Manrope", sans-serif; lett
 .workbench-header strong { overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .workbench-header .icon-button { width: 30px; height: 30px; }
 .workbench-header .icon-button svg { width: 16px; height: 16px; }
+.workspace-download { padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; color: var(--green-dark); font-size: 10px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.workspace-download:hover { background: var(--mint); }
 .workbench-main { display: flex; min-height: 0; flex: 1; }
 .file-explorer { width: 180px; flex: 0 0 180px; overflow: auto; padding: 8px 0; border-right: 1px solid var(--line); background: var(--sidebar); }
 .file-entry { display: flex; width: 100%; min-height: 27px; align-items: center; gap: 7px; padding: 4px 10px; border: 0; background: transparent; color: #62675f; cursor: pointer; text-align: left; font: 11px "DM Sans", sans-serif; }
@@ -292,6 +302,8 @@ h1 { margin: 0; font: 600 clamp(28px, 4vw, 37px)/1.2 "Manrope", sans-serif; lett
 .editor-dirty { color: #c28b43; font-size: 8px; }
 .editor-save { margin-left: auto; padding: 5px 9px; border: 1px solid #d5e0d5; border-radius: 6px; background: #edf4ee; color: var(--green-dark); cursor: pointer; font-size: 9px; font-weight: 700; }
 .editor-save:disabled { opacity: .45; cursor: default; }
+.project-preview { width: 100%; min-height: 0; flex: 1; border: 0; background: #fff; }
+.project-preview[hidden] { display: none; }
 .editor-empty { display: grid; flex: 1; place-items: center; color: var(--muted); font-size: 11px; }
 .code-editor { display: flex; min-height: 0; flex: 1; overflow: hidden; background: var(--white); }
 .code-editor[hidden] { display: none; }
